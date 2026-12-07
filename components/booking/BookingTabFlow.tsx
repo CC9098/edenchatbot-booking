@@ -502,29 +502,48 @@ function formatTimeRanges(ranges: TimeRange[], locale: BookingLocale = 'zh'): st
 
 // A bounded Sunday rota is shown by calendar date, including weeks when the
 // currently displayed weekly schedule has no Sunday session.
-function sundayRota(clinic: BookableDoctorSchedule['clinics'][number], locale: BookingLocale): string[] {
+function sundayRota(clinic: BookableDoctorSchedule['clinics'][number]) {
+  type SundayGroup = { year: number; hours: string; months: Map<number, number[]> };
+  const groups = new Map<string, SundayGroup>();
   const versions = clinic.versions;
-  if (clinic.clinicId !== 'tsuenwan' || !versions || versions[versions.length - 1].schedule?.[0]?.length) return [];
-  const months = new Map<string, string[]>();
+  if (clinic.clinicId !== 'tsuenwan' || !versions?.length || versions[versions.length - 1].schedule?.[0]?.length) return [];
+
   for (let i = 0; i < versions.length - 1; i++) {
     const ranges = versions[i].schedule?.[0];
     if (!ranges?.length) continue;
+    const hours = ranges.map(r => r.start + '–' + r.end).join(' / ');
     const date = new Date(versions[i].from + 'T00:00:00Z');
     date.setUTCDate(date.getUTCDate() + (7 - date.getUTCDay()) % 7);
     const end = new Date(versions[i + 1].from + 'T00:00:00Z');
     for (; date < end; date.setUTCDate(date.getUTCDate() + 7)) {
-      const month = new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'zh-HK', {
-        year: 'numeric', month: locale === 'en' ? 'short' : 'long', timeZone: 'UTC',
-      }).format(date);
-      const key = month + ' · ' + formatTimeRanges(ranges, locale);
-      months.set(key, [...(months.get(key) ?? []), String(date.getUTCDate())]);
+      const year = date.getUTCFullYear();
+      const key = year + '/' + hours;
+      const group = groups.get(key) ?? { year, hours, months: new Map<number, number[]>() };
+      const month = date.getUTCMonth() + 1;
+      group.months.set(month, [...(group.months.get(month) ?? []), date.getUTCDate()]);
+      groups.set(key, group);
     }
   }
-  return [...months].map(([key, days]) => {
-    const [month, times] = key.split(' · ');
-    const dates = locale === 'en' ? days.join(', ') : days.join('、') + ' 日';
-    return (locale === 'en' ? 'Sun · ' : '週日 · ') + month + ' · ' + dates + ' · ' + times;
-  });
+  return [...groups.values()];
+}
+
+function SundayDates({ groups, locale }: { groups: ReturnType<typeof sundayRota>; locale: BookingLocale }) {
+  return groups.map(({ year, hours, months }) => (
+    <span key={year + hours} className="grid gap-1.5 text-sm text-slate-700">
+      <span className="font-semibold text-slate-900">{locale === 'en' ? `Sundays · ${year}` : `${year}年 · 星期日`}</span>
+      <span className="tabular-nums">{hours}</span>
+      <span className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-x-2 gap-y-1 pt-1">
+        {[...months].map(([month, days]) => (
+          <span key={month} className="flex items-baseline gap-x-1.5 whitespace-nowrap">
+            <span className="text-slate-500">{locale === 'en'
+              ? new Intl.DateTimeFormat('en-GB', { month: 'short', timeZone: 'UTC' }).format(Date.UTC(year, month - 1, 1))
+              : month + '月'}</span>
+            <span className="font-medium tabular-nums">{days.join(locale === 'en' ? ', ' : '、')}</span>
+          </span>
+        ))}
+      </span>
+    </span>
+  ));
 }
 
 function thursdayRotaNote(clinic: BookableDoctorSchedule['clinics'][number], locale: BookingLocale) {
@@ -535,9 +554,9 @@ function thursdayRotaNote(clinic: BookableDoctorSchedule['clinics'][number], loc
   return locale === 'en' ? 'Selected Thursdays · see calendar' : '部分星期四應診，日期見預約日曆';
 }
 
-function formatScheduleLines(clinic: BookableDoctorSchedule['clinics'][number], locale: BookingLocale = 'zh'): string[] {
-  const lines = sundayRota(clinic, locale);
-  const firstDay = lines.length ? 1 : 0;
+function formatScheduleLines(clinic: BookableDoctorSchedule['clinics'][number], hasSundayDates: boolean, locale: BookingLocale = 'zh'): string[] {
+  const lines: string[] = [];
+  const firstDay = hasSundayDates ? 1 : 0;
   const thursday = thursdayRotaNote(clinic, locale);
   if (thursday) lines.push(thursday);
   const schedule = clinic.schedule;
@@ -594,7 +613,7 @@ function formatCompactClinicSchedule(
 ): string {
   const groupedByTime = new Map<string, number[]>();
 
-  const sundays = sundayRota(clinic, locale);
+  const sundays = sundayRota(clinic);
   const thursday = thursdayRotaNote(clinic, locale);
   for (let day = sundays.length ? 1 : 0; day <= 6; day += 1) {
     if (day === 4 && thursday) continue;
@@ -607,7 +626,7 @@ function formatCompactClinicSchedule(
 
   return Array.from(groupedByTime.entries())
     .map(([timeLabel, days]) => `${formatCompactWeekdays(days, locale)} ${timeLabel}`)
-    .concat(thursday ? [thursday] : [], sundays)
+    .concat(thursday ? [thursday] : [], sundays.length ? [locale === 'en' ? 'Selected Sundays' : '指定星期日'] : [])
     .join('；');
 }
 
@@ -660,7 +679,7 @@ function CompactScheduleSummaryCard({ locale = 'zh',
             className="grid grid-cols-[2.75rem_1fr] gap-2"
           >
             <span className="font-semibold text-[#5d8c67]">{bookingText(clinic.clinicNameZh, locale)}</span>
-            <span>{clinic.scheduleFrom && (locale === 'en' ? 'From ' + clinic.scheduleFrom + ' · ' : clinic.scheduleFrom + ' 起 · ')}{formatCompactClinicSchedule(clinic, locale)}</span>
+            <span>{clinic.scheduleFrom && !sundayRota(clinic).length && (locale === 'en' ? 'From ' + clinic.scheduleFrom + ' · ' : clinic.scheduleFrom + ' 起 · ')}{formatCompactClinicSchedule(clinic, locale)}</span>
           </p>
         ))}
       </div>
@@ -1858,7 +1877,8 @@ export function BookingTabFlow({ locale = 'zh',
 
               <div className="mt-4 grid gap-3">
                 {selectedDoctor.clinics.map((clinic) => {
-                  const scheduleLines = formatScheduleLines(clinic, locale);
+                  const sundays = sundayRota(clinic);
+                  const scheduleLines = formatScheduleLines(clinic, sundays.length > 0, locale);
                   const isChosenClinic = clinic.clinicId === clinicId;
                   const clinicStyle = CLINIC_AVAILABILITY_STYLES[clinic.clinicId];
                   const clinicSummary = clinicEarliestSummaries[clinic.clinicId];
@@ -1904,7 +1924,7 @@ export function BookingTabFlow({ locale = 'zh',
                               {locale === 'zh' ? clinic.clinicNameEn : null}
                             </span>
                           </p>
-                          {clinic.nextEffectiveFrom ? (
+                          {!sundays.length && clinic.nextEffectiveFrom ? (
                             <p className="mt-1 text-xs font-medium text-sky-700">
                               {bookingText("已排定新版本，", locale)}{formatShortDate(clinic.nextEffectiveFrom, locale)} {bookingText("起更新", locale)}</p>
                           ) : null}
@@ -1924,6 +1944,7 @@ export function BookingTabFlow({ locale = 'zh',
                       </div>
 
                       <div className="mt-3 grid gap-2">
+                        <SundayDates groups={sundays} locale={locale} />
                         {scheduleLines.map((line) => (
                           <p key={`${clinic.clinicId}-${line}`} className="text-sm text-slate-600">
                             {line}
