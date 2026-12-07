@@ -527,12 +527,23 @@ function sundayRota(clinic: BookableDoctorSchedule['clinics'][number], locale: B
   });
 }
 
+function thursdayRotaNote(clinic: BookableDoctorSchedule['clinics'][number], locale: BookingLocale) {
+  if (clinic.clinicId !== 'tsuenwan' || !clinic.versions) return '';
+  const thursdays = clinic.versions.map(v => Boolean(v.schedule?.[4]?.length));
+  const switches = thursdays.filter((open, i) => i > 0 && open !== thursdays[i - 1]).length;
+  if (switches < 2) return '';
+  return locale === 'en' ? 'Selected Thursdays · see calendar' : '部分星期四應診，日期見預約日曆';
+}
+
 function formatScheduleLines(clinic: BookableDoctorSchedule['clinics'][number], locale: BookingLocale = 'zh'): string[] {
   const lines = sundayRota(clinic, locale);
   const firstDay = lines.length ? 1 : 0;
+  const thursday = thursdayRotaNote(clinic, locale);
+  if (thursday) lines.push(thursday);
   const schedule = clinic.schedule;
 
   for (let day = firstDay; day <= 6; day += 1) {
+    if (day === 4 && thursday) continue;
     const ranges = schedule[day];
     if (!ranges || ranges.length === 0) continue;
     lines.push(`${bookingText(WEEKDAY_LABELS_ZH[day], locale)}：${formatTimeRanges(ranges, locale)}`);
@@ -584,7 +595,9 @@ function formatCompactClinicSchedule(
   const groupedByTime = new Map<string, number[]>();
 
   const sundays = sundayRota(clinic, locale);
+  const thursday = thursdayRotaNote(clinic, locale);
   for (let day = sundays.length ? 1 : 0; day <= 6; day += 1) {
+    if (day === 4 && thursday) continue;
     const ranges = clinic.schedule[day];
     if (!ranges || ranges.length === 0) continue;
 
@@ -594,7 +607,7 @@ function formatCompactClinicSchedule(
 
   return Array.from(groupedByTime.entries())
     .map(([timeLabel, days]) => `${formatCompactWeekdays(days, locale)} ${timeLabel}`)
-    .concat(sundays)
+    .concat(thursday ? [thursday] : [], sundays)
     .join('；');
 }
 

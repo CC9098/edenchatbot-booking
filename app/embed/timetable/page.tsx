@@ -213,9 +213,7 @@ function getTodayMonthStart(): string {
 }
 
 function toMonthStart(dateIso: string): string {
-  const date = new Date(`${dateIso}T00:00:00+08:00`);
-  if (Number.isNaN(date.getTime())) return `${getTodayMonthStart().slice(0, 7)}-01`;
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`;
+  return dateIso.slice(0, 7) + '-01';
 }
 
 function normalizeMonthQuery(raw: string | undefined, fallback: string): string {
@@ -510,6 +508,11 @@ function ClinicCard({ card, versionLabel }: { card: TimetableClinicCard; version
                                       </div>
                                     </>
                                   )}
+                                  {entry.showDates && (
+                                    <span className="mt-1 text-xs font-semibold text-slate-700">
+                                      {entry.dates.join('、')} 日
+                                    </span>
+                                  )}
                                   <span
                                     className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-bold uppercase transition group-hover:bg-white ${
                                       isSupport
@@ -571,6 +574,15 @@ export default async function TimetableEmbedPage({
   const visibleDoctorIds = getVisibleDoctorIds(visibleCards);
   const versionLabel = buildMonthRibbonLabel(selectedMonth);
 
+  function monthHref(offset: number) {
+    const value = new Date(selectedMonth + 'T00:00:00Z');
+    value.setUTCMonth(value.getUTCMonth() + offset);
+    const query = new URLSearchParams({ month: value.toISOString().slice(0, 7) });
+    if (minimal) query.set('minimal', '1');
+    if (clinicFilter) query.set('clinic', clinicFilter);
+    return '?' + query.toString();
+  }
+
   return (
     <main
       className={minimal ? 'w-full' : 'min-h-screen w-full'}
@@ -612,6 +624,11 @@ export default async function TimetableEmbedPage({
           </section>
         ) : null}
 
+        <nav aria-label="選擇應診月份" className="mb-4 flex items-center justify-center gap-5 text-sm text-slate-700">
+          <a className="px-3 py-2 underline" href={monthHref(-1)}>上月</a>
+          <span className="font-semibold">{versionLabel}</span>
+          <a className="px-3 py-2 underline" href={monthHref(1)}>下月</a>
+        </nav>
         <div className="space-y-8">
           {visibleCards.map((card) => (
             <ClinicCard key={card.clinicId} card={card} versionLabel={versionLabel} />

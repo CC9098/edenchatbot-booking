@@ -4,7 +4,7 @@ import { buildBookingUrl } from '@/lib/public-url';
 import { getActiveScheduleMappings } from '@/lib/doctor-schedule-store';
 import { getTodayIsoInHongKong } from '@/lib/timetable-admin-utils';
 import {
-  getUpcomingHolidayNotices,
+  getUpcomingHolidayNotices, getHolidayRowsInRange,
   type HolidayNotice as TimetableNotice,
 } from '@/lib/holiday-notices';
 import {
@@ -24,6 +24,8 @@ type TimetableDoctorEntry = {
   shortNameZh: string;
   timeLabel: string;
   bookingUrl?: string;
+  dates: number[];
+  showDates: boolean;
 };
 
 type TimetableSessionRow = {
@@ -67,20 +69,21 @@ function shortDoctorName(nameZh: string): string {
   return nameZh.replace(/醫師$/, '');
 }
 
-function hasAnyPhysicalSchedule(schedule: Record<number, { start: string; end: string }[] | null>): boolean {
-  return DAY_KEYS.some((day) => {
-    const ranges = schedule[day];
-    return Array.isArray(ranges) && ranges.length > 0;
-  });
-}
-
 export async function getPublicTimetableData(targetDate?: string): Promise<PublicTimetableData> {
   const effectiveDate =
     typeof targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.trim())
       ? targetDate.trim()
       : getTodayIsoInHongKong();
 
-  const mappings = await getActiveScheduleMappings(effectiveDate);
+  const month = effectiveDate.slice(0, 7);
+  const first = new Date(month + '-01T00:00:00Z');
+  const daysInMonth = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const dates = Array.from({ length: daysInMonth }, (_, i) => month + '-' + String(i + 1).padStart(2, '0'));
+  const [dailyMappings, holidays] = await Promise.all([
+    Promise.all(dates.map(date => getActiveScheduleMappings(date))),
+    getHolidayRowsInRange(dates[0], dates[dates.length - 1]),
+  ]);
+  const weekdayCounts = [0, 0, 0, 0, 0, 0, 0];
   const rowsByClinic = Object.fromEntries(
     PHYSICAL_CLINIC_IDS.map((clinicId) => [
       clinicId,
@@ -91,28 +94,25 @@ export async function getPublicTimetableData(targetDate?: string): Promise<Publi
     ])
   ) as Record<PhysicalClinicId, Record<SessionId, Record<number, TimetableDoctorEntry[]>>>;
 
-  for (const mapping of mappings) {
-    if (mapping.clinicId === 'online' || !hasAnyPhysicalSchedule(mapping.schedule)) {
-      continue;
-    }
-
-    const clinicId = mapping.clinicId as PhysicalClinicId;
-    const doctor = DOCTOR_BY_ID[mapping.doctorId];
-    if (!doctor) continue;
-
-    for (const day of DAY_KEYS) {
-      const ranges = mapping.schedule[day];
-      if (!ranges || ranges.length === 0) continue;
-
-      for (const range of ranges) {
-        const sessionId = resolveSessionId(range.start);
-        rowsByClinic[clinicId][sessionId][day].push({
-          doctorId: doctor.id,
-          doctorNameZh: doctor.nameZh,
-          shortNameZh: shortDoctorName(doctor.nameZh),
-          timeLabel: `${range.start}-${range.end}`,
-          bookingUrl: buildBookingUrl({ doctorId: doctor.id, clinicId }),
-        });
+  for (const [index, mappings] of dailyMappings.entries()) {
+    const day = (first.getUTCDay() + index) % 7;
+    weekdayCounts[day]++;
+    const closed = holidays.filter(h => h.holiday_date === dates[index] && (!h.start_time || !h.end_time));
+    for (const mapping of mappings) {
+      const { clinicId, doctorId } = mapping;
+      if (clinicId === 'online' || closed.some(h => (!h.clinic_id || h.clinic_id === clinicId)
+        && (!h.doctor_id || h.doctor_id === doctorId))) continue;
+      const doctor = DOCTOR_BY_ID[doctorId];
+      for (const range of mapping.schedule[day] ?? []) {
+        const entries = rowsByClinic[clinicId][resolveSessionId(range.start)][day];
+        const timeLabel = range.start + '-' + range.end;
+        let entry = entries.find(e => e.doctorId === doctorId && e.timeLabel === timeLabel);
+        if (!entry) {
+          entry = { doctorId, doctorNameZh: doctor.nameZh, shortNameZh: shortDoctorName(doctor.nameZh),
+            timeLabel, bookingUrl: buildBookingUrl({ doctorId, clinicId }), dates: [], showDates: false };
+          entries.push(entry);
+        }
+        entry.dates.push(index + 1);
       }
     }
   }
@@ -123,6 +123,9 @@ export async function getPublicTimetableData(targetDate?: string): Promise<Publi
     const afternoonCells = rowsByClinic[clinicId].afternoon;
 
     for (const day of DAY_KEYS) {
+      for (const entry of [...morningCells[day], ...afternoonCells[day]]) {
+        entry.showDates = entry.dates.length !== weekdayCounts[day] || (clinicId === 'tsuenwan' && day === 0);
+      }
       morningCells[day].sort((a, b) => a.timeLabel.localeCompare(b.timeLabel) || a.doctorNameZh.localeCompare(b.doctorNameZh));
       afternoonCells[day].sort((a, b) => a.timeLabel.localeCompare(b.timeLabel) || a.doctorNameZh.localeCompare(b.doctorNameZh));
     }

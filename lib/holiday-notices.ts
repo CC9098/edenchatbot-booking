@@ -109,11 +109,9 @@ function buildBookingFallbackText(
   return `${dateWithWeekdayLabel} ${scopeText}${clinicNameZh ? '全日休診' : '全線休息一日'}`.trim();
 }
 
-async function fetchUpcomingHolidayRows(): Promise<HolidayRow[]> {
+export async function getHolidayRowsInRange(today = getTodayInHongKong(), endDate = addDays(today, NOTICE_LOOKAHEAD_DAYS)): Promise<HolidayRow[]> {
   try {
     const supabase = createServiceClient();
-    const today = getTodayInHongKong();
-    const endDate = addDays(today, NOTICE_LOOKAHEAD_DAYS);
     const { data, error } = await supabase
       .from('holidays')
       .select('doctor_id, clinic_id, holiday_date, start_time, end_time, reason')
@@ -210,7 +208,7 @@ function buildNotice(group: HolidayGroup): HolidayNotice | null {
 }
 
 export async function getUpcomingHolidayNotices(): Promise<HolidayNotice[]> {
-  return collapseHolidayRows(await fetchUpcomingHolidayRows())
+  return collapseHolidayRows(await getHolidayRowsInRange())
     .map(buildNotice)
     .filter((notice): notice is HolidayNotice => Boolean(notice))
     .sort((a, b) => {
