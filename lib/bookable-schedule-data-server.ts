@@ -25,29 +25,10 @@ import type { TimeRange, WeeklySchedule } from '@/shared/schedule-config';
 import { buildVirtualOnlineScheduleFromMappings } from '@/lib/virtual-online-booking';
 
 const DAY_LABELS_ZH = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
-const UPCOMING_SCHEDULE_PREVIEW_DAYS = 14;
+const BOOKING_WINDOW_DAYS = 90;
 
 function hasAnySchedule(schedule: WeeklySchedule): boolean {
   return Object.values(schedule).some((ranges) => ranges !== null && ranges.length > 0);
-}
-
-function cloneWeeklySchedule(schedule: WeeklySchedule): WeeklySchedule {
-  const cloned: WeeklySchedule = {
-    0: null,
-    1: null,
-    2: null,
-    3: null,
-    4: null,
-    5: null,
-    6: null,
-  };
-
-  for (let day = 0; day <= 6; day += 1) {
-    const ranges = schedule[day];
-    cloned[day] = ranges ? ranges.map((range) => ({ ...range })) : null;
-  }
-
-  return cloned;
 }
 
 function formatRanges(ranges: TimeRange[]): string {
@@ -66,27 +47,10 @@ function formatWeeklySchedule(schedule: WeeklySchedule): string {
   return sections.join(' | ');
 }
 
-function findNextScheduleChangeDate(
-  mappings: Awaited<ReturnType<typeof getScheduleVersions>>,
-  doctorId: string,
-  clinicId: string,
-  today: string
-): string | undefined {
-  return mappings
-    .filter((mapping) => mapping.doctorId === doctorId && mapping.clinicId === clinicId)
-    .map((mapping) => mapping.effectiveFrom)
-    .filter((value): value is string => typeof value === 'string' && value > today)
-    .sort((left, right) => left.localeCompare(right))[0];
-}
-
 function addDaysIso(dateIso: string, days: number): string {
   const date = new Date(`${dateIso}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
-}
-
-function mappingKey(mapping: { doctorId: string; clinicId: string }): string {
-  return `${mapping.doctorId}:${mapping.clinicId}`;
 }
 
 function buildBookableDoctorSchedule(
@@ -113,116 +77,47 @@ function buildBookableDoctorSchedule(
   };
 }
 
-function findUpcomingPreviewDate(
-  mappings: Awaited<ReturnType<typeof getScheduleVersions>>,
-  today: string
-): string | undefined {
-  const previewLimit = addDaysIso(today, UPCOMING_SCHEDULE_PREVIEW_DAYS);
-  return Array.from(
-    new Set(
-      mappings
-        .map((mapping) => mapping.effectiveFrom)
-        .filter((value): value is string => Boolean(value && value > today && value <= previewLimit))
-    )
-  ).sort((left, right) => left.localeCompare(right))[0];
-}
-
-function mergeMappingsForUpcomingPreview(
-  currentMappings: Awaited<ReturnType<typeof getActiveScheduleMappings>>,
-  previewMappings: Awaited<ReturnType<typeof getActiveScheduleMappings>>,
-  allScheduleVersions: Awaited<ReturnType<typeof getScheduleVersions>>,
-  previewDate: string
-) {
-  const keysChangedOnPreviewDate = new Set(
-    allScheduleVersions
-      .filter((mapping) => mapping.effectiveFrom === previewDate)
-      .map(mappingKey)
-  );
-
-  return [
-    ...currentMappings.filter((mapping) => !keysChangedOnPreviewDate.has(mappingKey(mapping))),
-    ...previewMappings,
-  ];
-}
-
 export async function getPublicBookableScheduleData(): Promise<BookableDoctorSchedule[]> {
   const today = getTodayIsoInHongKong();
-  const [currentMappings, allScheduleVersions, holidayNotices] = await Promise.all([
-    getActiveScheduleMappings(),
-    getScheduleVersions(),
-    getUpcomingHolidayNotices(),
+  const horizon = addDaysIso(today, BOOKING_WINDOW_DAYS);
+  const [current, versions, holidayNotices] = await Promise.all([
+    getActiveScheduleMappings(today), getScheduleVersions(), getUpcomingHolidayNotices(),
   ]);
-  const previewDate = findUpcomingPreviewDate(allScheduleVersions, today);
-  const mappings = previewDate
-    ? mergeMappingsForUpcomingPreview(
-        currentMappings,
-        await getActiveScheduleMappings(previewDate),
-        allScheduleVersions,
-        previewDate
-      )
-    : currentMappings;
-  const doctorMap = new Map<string, BookableDoctorSchedule>();
-
-  for (const mapping of mappings) {
-    if (mapping.clinicId === 'online' || !hasAnySchedule(mapping.schedule)) {
-      continue;
-    }
-
-    const doctor = DOCTORS.find((candidate) => candidate.id === mapping.doctorId);
-    const clinic = CLINIC_BY_ID[mapping.clinicId];
-    if (!doctor || !clinic || !isDoctorAcceptingBookings(doctor.id)) continue;
-
-    const clinicSchedule: BookableClinicSchedule = {
-      clinicId: mapping.clinicId,
-      clinicNameZh: clinic.nameZh,
-      clinicNameEn: clinic.nameEn,
-      schedule: cloneWeeklySchedule(mapping.schedule),
-      summary: formatWeeklySchedule(mapping.schedule),
-      nextEffectiveFrom: findNextScheduleChangeDate(
-        allScheduleVersions,
-        mapping.doctorId,
-        mapping.clinicId,
-        today
-      ),
-    };
-
-    const existing = doctorMap.get(doctor.id);
-    if (!existing) {
-      doctorMap.set(doctor.id, buildBookableDoctorSchedule(doctor, [clinicSchedule]));
-      continue;
-    }
-
-    existing.clinics.push(clinicSchedule);
-  }
+  const futureDates = [...new Set(versions.map(v => v.effectiveFrom)
+    .filter((d): d is string => !!d && d > today))].sort();
+  const snapshots = await Promise.all([today, ...futureDates].map(async from => ({
+    from, mappings: from === today ? current : await getActiveScheduleMappings(from),
+  })));
 
   return DOCTORS
-    .map((doctorProfile): BookableDoctorSchedule | null => {
-      if (!isDoctorAcceptingBookings(doctorProfile.id)) return null;
-      const onlineSchedule =
-        doctorProfile.onlineBookingEnabled === false
-          ? null
-          : buildVirtualOnlineScheduleFromMappings(mappings, doctorProfile.id);
-      const existingDoctor = doctorMap.get(doctorProfile.id);
-
-      if (!existingDoctor && (!onlineSchedule || !hasAnySchedule(onlineSchedule))) {
-        return null;
-      }
-
-      const doctor = existingDoctor ?? buildBookableDoctorSchedule(doctorProfile);
-      const clinics: BookableClinicSchedule[] = PHYSICAL_CLINIC_IDS
-        .map((clinicId) => doctor.clinics.find((clinic) => clinic.clinicId === clinicId))
-        .filter((clinic): clinic is BookableClinicSchedule => Boolean(clinic));
-
-      if (onlineSchedule && hasAnySchedule(onlineSchedule)) {
-        const onlineClinic = CLINIC_BY_ID.online;
+    .map((profile): BookableDoctorSchedule | null => {
+      if (!isDoctorAcceptingBookings(profile.id)) return null;
+      const doctor = buildBookableDoctorSchedule(profile);
+      const clinics: BookableClinicSchedule[] = [];
+      for (const clinicId of [...PHYSICAL_CLINIC_IDS, 'online'] as const) {
+        if (clinicId === 'online' && profile.onlineBookingEnabled === false) continue;
+        const timeline: NonNullable<BookableClinicSchedule['versions']> = [];
+        for (const { from, mappings } of snapshots) {
+          const schedule = clinicId === 'online'
+            ? buildVirtualOnlineScheduleFromMappings(mappings, profile.id)
+            : mappings.find(m => m.doctorId === profile.id && m.clinicId === clinicId)?.schedule;
+          const active = schedule && hasAnySchedule(schedule) ? schedule : null;
+          if (!timeline.length || JSON.stringify(timeline[timeline.length - 1].schedule) !== JSON.stringify(active)) {
+            timeline.push({ from, schedule: active });
+          }
+        }
+        const first = timeline.find(v => v.from <= horizon && v.schedule);
+        if (!first?.schedule) continue;
+        const clinic = CLINIC_BY_ID[clinicId];
         clinics.push({
-          clinicId: 'online',
-          clinicNameZh: onlineClinic.nameZh,
-          clinicNameEn: onlineClinic.nameEn,
-          schedule: cloneWeeklySchedule(onlineSchedule),
-          summary: formatWeeklySchedule(onlineSchedule),
+          clinicId, clinicNameZh: clinic.nameZh, clinicNameEn: clinic.nameEn,
+          schedule: first.schedule, summary: formatWeeklySchedule(first.schedule),
+          nextEffectiveFrom: timeline[1]?.from,
+          scheduleFrom: first.from > today ? first.from : undefined,
+          versions: timeline.length > 1 ? timeline : undefined,
         });
       }
+      if (!clinics.length) return null;
 
       return {
         ...doctor,

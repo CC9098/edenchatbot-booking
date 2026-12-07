@@ -14,6 +14,8 @@ export type BookableClinicSchedule = {
   schedule: WeeklySchedule;
   summary: string;
   nextEffectiveFrom?: string;
+  scheduleFrom?: string;
+  versions?: { from: string; schedule: WeeklySchedule | null }[];
 };
 
 export type BookableScheduleNotice = {
