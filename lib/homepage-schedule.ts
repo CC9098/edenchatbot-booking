@@ -12,7 +12,7 @@ export type HomepageScheduleData = {
     group: string;
     treatments: string[];
     slotMinutes: number;
-    clinics: { id: string; schedule: BookableDoctorSchedule['clinics'][number]['schedule'] }[];
+    clinics: { id: string; schedule: BookableDoctorSchedule['clinics'][number]['schedule']; versions?: BookableDoctorSchedule['clinics'][number]['versions'] }[];
   }[];
   notices: {
     doctor: string | null;
@@ -40,7 +40,7 @@ export function toHomepageSchedule(
       slotMinutes: Math.min(d.bookingSlotMinutes, ...d.bookingVisitOptions.map((visit) => visit.durationMinutes)),
       clinics: d.clinics
         .filter((c) => Object.values(c.schedule).some((ranges) => Array.isArray(ranges) && ranges.length > 0))
-        .map((c) => ({ id: c.clinicId, schedule: c.schedule })),
+        .map((c) => ({ id: c.clinicId, schedule: c.schedule, versions: c.versions })),
     })),
     notices: notices.map((n) => ({
       doctor: n.doctorId ?? null,

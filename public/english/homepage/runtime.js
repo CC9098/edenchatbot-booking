@@ -319,7 +319,7 @@ const state = { clinic: '', date: '', session: '', need: '', doctor: '', visit: 
 const clinicById = (id) => CLINICS.find((c) => c.id === id);
 const doctorById = (id) => DATA.doctors.find((d) => d.id === id);
 const shortName = (d) => ({ chan:'Dr. Chan', lee:'Dr. Lee', hon:'Dr. Hon', chau:'Dr. Chau', cheung:'Dr. Cheung', wong:'Dr. Wong' }[d.id] || d.name);
-const AVATARS = {"chan": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-chan-20261008.webp", "lee": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-lee-20261008.webp", "hon": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-hon-20261008.webp", "chau": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-chau-20261008.webp", "cheung": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-cheung-20261008.webp", "cheungmy": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-cheungmy-20261008.webp", "wong": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-wong-20261008.webp"};
+const AVATARS = {"leung":"https://app.edenclinic.hk/doctor-avatars/clean/leung.webp","chan": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-chan-20261008.webp", "lee": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-lee-20261008.webp", "hon": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-hon-20261008.webp", "chau": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-chau-20261008.webp", "cheung": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-cheung-20261008.webp", "cheungmy": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-cheungmy-20261008.webp", "wong": "https://www.edenclinic.hk/wp-content/uploads/2026/10/eden-home-doctor-wong-20261008.webp"};
 const avatar = (id) => AVATARS[id] || '';
 const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 const toTime = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -341,14 +341,21 @@ const clinicOk = (need, clinic) => clinic !== 'online' || !['acupuncture', 'manu
 const SLOT_MIN = 15, SAME_DAY_BUFFER = 60, EVENING_CUTOFF = 19 * 60;
 // The initial policy snapshot is replaced by the booking system's live policy.
 let lastBookingCutoffs = {"morningSessionEnd":"14:00","lunch":"13:15","evening":{"central":"18:45","jordan":"18:45","tsuenwan":"18:15"},"leeSaturdayJordan":"17:45"};
-function cutoffFor(doc, clinic, day, sessionStart) {
+function rangesOn(clinic, date) {
+  const versions = clinic.versions;
+  if (!versions) return clinic.schedule[date.dow] || [];
+  const version = [...versions].reverse().find(v => v.from <= date.iso);
+  return version?.schedule?.[date.dow] || [];
+}
+function cutoffFor(doc, clinic, date, sessionStart) {
+  const day = date.dow;
   const rules = lastBookingCutoffs;
   const morning = sessionStart < toMin(rules.morningSessionEnd);
   const clinicCutoff = (id) => toMin(morning ? rules.lunch
     : doc.id === 'lee' && id === 'jordan' && day === 6 ? rules.leeSaturdayJordan : rules.evening[id]);
   if (clinic !== 'online') return clinicCutoff(clinic);
-  const sources = doc.clinics.filter((c) => c.id !== 'online' && c.schedule[day]?.length);
-  const sessionSources = sources.filter((c) => c.schedule[day].some((r) =>
+  const sources = doc.clinics.filter((c) => c.id !== 'online' && rangesOn(c, date).length);
+  const sessionSources = sources.filter((c) => rangesOn(c, date).some((r) =>
     (toMin(r.start) < toMin(rules.morningSessionEnd)) === morning));
   const matched = sessionSources.length ? sessionSources : sources;
   return matched.length ? Math.max(...matched.map((c) => clinicCutoff(c.id))) : null;
@@ -361,7 +368,7 @@ function clip(r, session, date, doc, clinic) {
   let start = Math.max(rangeStart, filter?.start ?? 0, date.i === 0 ? nowMin + SAME_DAY_BUFFER : 0);
   start = rangeStart + Math.ceil((start - rangeStart) / slotMinutes) * slotMinutes;
   const end = Math.min(rangeEnd, filter?.end ?? 1440);
-  const cutoff = cutoffFor(doc, clinic, date.dow, rangeStart);
+  const cutoff = cutoffFor(doc, clinic, date, rangeStart);
   if (cutoff !== null && start > cutoff) return null;
   if (date.i === 0 && nowMin >= EVENING_CUTOFF && start >= EVENING_CUTOFF) return null;
   if (start + slotMinutes > end) return null;
@@ -378,7 +385,7 @@ function slots(f) {
       for (const d of dates) {
         if (f.date && d.iso !== f.date) continue;
         if (closedFor(doc.id, c.id, d.iso)) continue;
-        const ranges = (c.schedule[d.dow] || []).map((r) => clip(r, f.session, d, doc, c.id)).filter(Boolean);
+        const ranges = rangesOn(c, d).map((r) => clip(r, f.session, d, doc, c.id)).filter(Boolean);
         if (ranges.length) { out.push({ doc, c: clinicById(c.id), d, ranges, order }); break; }
       }
     }
@@ -428,9 +435,9 @@ function dayRanges(doc) {
   const out = []; let had = false;
   doc.clinics.forEach((c) => {
     if ((state.clinic && c.id !== state.clinic) || !clinicOk(state.need, c.id) || closedFor(doc.id, c.id, d.iso)) return;
-    (c.schedule[d.dow] || []).forEach((r) => {
+    rangesOn(c, d).forEach((r) => {
       had = true;
-      const cr = clip(r, state.session, d.i === 0, c.id);
+      const cr = clip(r, state.session, d, doc, c.id);
       if (!cr) return;
       const label = state.clinic ? `${cr.start}–${cr.end}` : '#' + c.id;   // 未揀Clinic：只列當日喺邊間；揀咗Clinic先列（可約嘅）時間
       if (!out.includes(label)) out.push(label);
@@ -590,7 +597,7 @@ render();
 
 (() => {
   const SCHEDULE_API = 'https://app.edenclinic.hk/api/public/homepage-schedule';
-  const HAS_PHOTO = new Set(DATA.doctors.map((d) => d.id));   // 只顯示有頭像相嘅Practitioners；新Practitioners要先加相
+  const HAS_PHOTO = new Set(Object.keys(AVATARS));   // 只顯示有頭像相嘅Practitioners；新Practitioners要先加相
   if (!window.fetch) return;
   const ctrl = 'AbortController' in window ? requestController() : null;
   const timer = setTimeout(() => ctrl && ctrl.abort(), 6000);
