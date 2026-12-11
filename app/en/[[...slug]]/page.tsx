@@ -19,7 +19,9 @@ export function generateMetadata({ params }: PageProps): Metadata {
   const route = englishRoutes.find(item => item.path === path);
   const article = englishArticles.find(item => `/journal/${item.slug}/` === path);
   const brochure = englishPages[path as keyof typeof englishPages];
-  const description = article?.description || brochure?.description || 'Eden Clinic: Chinese medicine, acupuncture and care in Central, Jordan and Tsuen Wan.';
+  const description = article?.description || brochure?.description || (path === '/clinics/central/'
+    ? 'Eden Clinic in Central, Hong Kong offers Chinese medicine consultations and acupuncture. Find our address, opening hours and appointment times.'
+    : 'Eden Clinic: Chinese medicine, acupuncture and care in Central, Jordan and Tsuen Wan.');
   const title = route?.title || 'Page not found';
   const imagePath = article ? `/english/assets/article-art/${article.artwork.svg.replace(/\.svg$/, '.png')}` : '/english/assets/central.jpeg';
   const imageUrl = isEnglishPublished() ? `${ENGLISH_PUBLIC_ORIGIN}${imagePath}` : imagePath;
@@ -61,7 +63,9 @@ export default function EnglishPage({ params }: PageProps) {
   if (path.startsWith('/clinics/')) {
     const clinic = englishClinics.find(item => `/clinics/${item.id}/` === path);
     if (!clinic) notFound();
-    return <><Intro title={clinic.name} description={clinic.address} crumb={<Breadcrumb title={clinic.name} parent="Clinics" href="/en/clinics" />} /><section className="clinic-detail wrap"><div><img src={`/english/assets/${clinic.id}.jpeg`} alt={`Inside Eden Clinic, ${clinic.name}`} width={1024} height={768} loading="eager" /></div><div><h2>Visit us</h2><p>{clinic.address}</p>{clinic.map && <TextLink href={clinic.map}>Open map</TextLink>}<h2>Opening hours</h2>{clinic.hours.map(hours => <p key={hours}>{hours}</p>)}<h2>Contact</h2><p><a href={`tel:+852${clinic.phone.replace(/\s/g, '')}`}>+852 {clinic.phone}</a></p>{clinic.whatsappUrl && <TextLink href={clinic.whatsappUrl}>WhatsApp the clinic</TextLink>}<div className="action-row"><TextLink href={englishBookingUrl(undefined, clinic.id)} button>View appointment times</TextLink></div></div></section></>;
+    const isCentral = clinic.id === 'central';
+    const title = isCentral ? 'Chinese Medicine Clinic in Central' : clinic.name;
+    return <><Intro title={title} description={clinic.address} crumb={<Breadcrumb title={clinic.name} parent="Clinics" href="/en/clinics" />} /><section className="clinic-detail wrap"><div><img src={`/english/assets/${clinic.id}.jpeg`} alt={`Inside Eden Clinic, ${clinic.name}`} width={1024} height={768} loading="eager" /></div><div>{isCentral && <><h2>Consultations and acupuncture</h2><p>Registered Chinese medicine practitioners offer consultations, Chinese herbal medicine and <a href="/en/acupuncture">acupuncture</a>. Ask the clinic which practitioners and times are available for an English-speaking consultation.</p><TextLink href="/en/fees">Consultation and treatment fees</TextLink></>}<h2>Visit us</h2><p>{clinic.address}</p>{isCentral && <p>About five minutes on foot from Central MTR Exit D2. Take the lift in Crawford House to the 23rd floor.</p>}{clinic.map && <TextLink href={clinic.map}>Open map</TextLink>}<h2>Opening hours</h2>{clinic.hours.map(hours => <p key={hours}>{hours}</p>)}<h2>Contact</h2><p><a href={`tel:+852${clinic.phone.replace(/\s/g, '')}`}>+852 {clinic.phone}</a></p>{clinic.whatsappUrl && <TextLink href={clinic.whatsappUrl}>WhatsApp the clinic</TextLink>}<div className="action-row"><TextLink href={englishBookingUrl(undefined, clinic.id)} button>View appointment times</TextLink></div></div></section></>;
   }
   notFound();
 }
